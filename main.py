@@ -8,17 +8,12 @@ from fastmcp.server.auth import StaticTokenVerifier
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 
-# Configure MCP_AUTH_TOKEN as a secret environment variable on the hosting service.
 TOKEN = os.environ.get("MCP_AUTH_TOKEN")
 if not TOKEN or len(TOKEN) < 24:
     raise RuntimeError("Set MCP_AUTH_TOKEN to a random secret of at least 24 characters.")
 
-auth = StaticTokenVerifier(
-    tokens={TOKEN: {"sub": "owner", "client_id": "claude-blender-bridge"}}
-)
+auth = StaticTokenVerifier(tokens={TOKEN: {"sub": "owner", "client_id": "claude-blender-bridge"}})
 mcp = FastMCP("Blender Bridge", auth=auth)
-
-# First prototype: one server instance with an in-memory command queue.
 pending: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 waiting: dict[str, asyncio.Future] = {}
 
@@ -34,23 +29,29 @@ async def send_to_blender(action: str) -> dict[str, Any]:
     waiting[request_id] = future
     await pending.put({"id": request_id, "action": action})
     try:
-        return await asyncio.wait_for(future, timeout=45)
+        return await asyncio.wait_for(future, timeout=120)
     except asyncio.TimeoutError:
-        return {"ok": False, "error": "Blender did not respond within 45 seconds."}
+        return {"ok": False, "error": "Blender did not respond within 120 seconds."}
     finally:
         waiting.pop(request_id, None)
 
 
 @mcp.tool
 async def blender_add_cube() -> dict[str, Any]:
-    """Ask the connected Blender add-on to add one standard cube."""
+    """Add one standard cube to the connected Blender scene."""
     return await send_to_blender("add_cube")
 
 
 @mcp.tool
 async def blender_scene_info() -> dict[str, Any]:
-    """Ask Blender for the current scene name, object count, and Blender version."""
+    """Get the current Blender scene name, object count, and Blender version."""
     return await send_to_blender("scene_info")
+
+
+@mcp.tool
+async def blender_create_stickman_animation() -> dict[str, Any]:
+    """Create a simple 5-second animated stick figure scene in Blender, with a camera and timeline keyframes. Does not automatically render a video file."""
+    return await send_to_blender("create_stickman_animation")
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -89,8 +90,4 @@ async def command_result(request: Request):
 
 
 if __name__ == "__main__":
-    mcp.run(
-        transport="streamable-http",
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "8000")),
-    )
+    mcp.run(transport="streamable-http", host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
